@@ -2,7 +2,7 @@ import os
 import pytz
 from dotenv import load_dotenv, find_dotenv
 
-load_dotenv(find_dotenv(usecwd=True), override=True)
+load_dotenv(find_dotenv(usecwd=True), override=False)
 
 def get_bool(name, default=False):
     value = os.getenv(name)
@@ -30,6 +30,8 @@ R2_ENDPOINT = os.getenv("R2_ENDPOINT")
 S3_REGION = os.getenv("S3_REGION", "us-east-1")
 
 MAX_BACKUPS = get_int("MAX_BACKUPS", 7)
+MAX_FAILED_BACKUPS = get_int("MAX_FAILED_BACKUPS", 3)
+PG_DUMP_TIMEOUT_SECONDS = get_int("PG_DUMP_TIMEOUT_SECONDS", 0)
 KEEP_LOCAL_BACKUP = get_bool("KEEP_LOCAL_BACKUP", False)
 
 BACKUP_PREFIX = os.getenv(
@@ -75,6 +77,12 @@ if TIMEZONE not in pytz.all_timezones_set:
 
 if MAX_BACKUPS < 1:
     raise ValueError("MAX_BACKUPS must be at least 1")
+
+if MAX_FAILED_BACKUPS < 0:
+    raise ValueError("MAX_FAILED_BACKUPS must be zero or greater")
+
+if PG_DUMP_TIMEOUT_SECONDS < 0:
+    raise ValueError("PG_DUMP_TIMEOUT_SECONDS must be zero or greater")
 
 if not BACKUP_PREFIX or not BACKUP_PREFIX.endswith("/"):
     raise ValueError(

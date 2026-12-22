@@ -31,4 +31,10 @@ COPY main.py config.py /app/
 
 WORKDIR /app
 
+RUN groupadd --gid 10001 backupapp && \
+    useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin backupapp && \
+    chown backupapp:backupapp /app
+
+USER 10001:10001
+
 CMD ["python", "main.py"]

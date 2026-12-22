@@ -17,11 +17,12 @@ authors = [
 license = "MIT"
 
 dependencies = [
-    "boto3",
-    "python-dotenv",
-    "schedule>=1.2.2",
-    "py7zr",
-    "filelock",
+    "boto3==1.45.6",
+    "psycopg2-binary==2.9.13",
+    "python-dotenv==1.2.4",
+    "schedule==1.2.2",
+    "py7zr==1.1.4",
+    "filelock==4.7.0",
     "pytz==2026.6"
 ]
 
@@ -33,6 +34,9 @@ Issues = "https://github.com/BigDaddyAman/pg-r2-backup/issues"
 [tool.setuptools]
 packages = ["cli"]
 py-modules = ["main", "config"]
+
+[tool.setuptools.package-data]
+cli = ["env.example"]
 
 [project.scripts]
 pg-r2-backup = "cli.cli:main"
