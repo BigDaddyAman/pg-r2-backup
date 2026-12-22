@@ -1,4 +1,4 @@
-FROM python:3.14-slim-trixie AS builder
+FROM python:3.15-slim-trixie AS builder
 
 RUN pip install --upgrade pip setuptools wheel
 
@@ -6,7 +6,7 @@ COPY requirements.txt /app/requirements.txt
 
 RUN pip install --prefix=/install -r /app/requirements.txt
 
-FROM python:3.14-slim-trixie
+FROM python:3.15-slim-trixie
 
 ENV PYTHONUNBUFFERED=1
 
