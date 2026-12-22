@@ -1,5 +1,5 @@
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
-![Python](https://img.shields.io/badge/python-3.12-blue)
+![Python](https://img.shields.io/badge/python-3.14-blue)
 ![Storage](https://img.shields.io/badge/storage-S3--compatible-orange)
 ![Database](https://img.shields.io/badge/database-PostgreSQL-336791)
 ![Deploy](https://img.shields.io/badge/deploy-Railway-purple)
@@ -163,13 +163,13 @@ Do not use `RUN_MODE=daemon` with Railway Cron. Daemon mode is intended for a co
 ## 🖥️ Running Locally or on Other Platforms
 
 It can run on **any platform** that supports:
-- Python 3.9+
+- Python 3.11+
 - `pg_dump` (PostgreSQL client tools)
 - Environment variables
 - Long-running background processes or cron
 
-> Docker images use **Python 3.13** by default.
-> Local execution supports **Python 3.9+**.
+> Docker images use **Python 3.14** by default.
+> Local execution supports **Python 3.11+**.
 
 ### Supported Environments
 
@@ -246,7 +246,7 @@ Backup filenames continue to use UTC timestamps for consistency.
 
 ### Local Requirements
 
-- Python 3.9+
+- Python 3.11+
 - `pg_dump` for backups and optionally `pg_restore` for archive restores
 - pip
 
@@ -284,7 +284,7 @@ pip install pg-r2-backup
 
 ### Requirements
 
-- Python 3.9+
+- Python 3.11+
 - `pg_dump` available in PATH. `pg_restore` is optional for backups.
 
 ### Quick Start (CLI)
