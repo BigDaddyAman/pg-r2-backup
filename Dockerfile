@@ -1,4 +1,4 @@
-FROM python:3.13-slim-trixie AS builder
+FROM python:3.14-slim-trixie AS builder
 
 RUN pip install --upgrade pip setuptools wheel
 
@@ -6,7 +6,7 @@ COPY requirements.txt /app/requirements.txt
 
 RUN pip install --prefix=/install -r /app/requirements.txt
 
-FROM python:3.13-slim-trixie
+FROM python:3.14-slim-trixie
 
 ENV PYTHONUNBUFFERED=1
 
@@ -30,5 +30,11 @@ COPY --from=builder /install /usr/local
 COPY main.py config.py /app/
 
 WORKDIR /app
+
+RUN groupadd --gid 10001 backupapp && \
+    useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin backupapp && \
+    chown backupapp:backupapp /app
+
+USER 10001:10001
 
 CMD ["python", "main.py"]

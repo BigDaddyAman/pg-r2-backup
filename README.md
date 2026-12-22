@@ -56,6 +56,8 @@ DUMP_FORMAT=dump        # sql | plain | dump | custom | tar
 FILENAME_PREFIX=backup
 BACKUP_PREFIX=postgres-backups/
 MAX_BACKUPS=7
+MAX_FAILED_BACKUPS=3
+PG_DUMP_TIMEOUT_SECONDS=3600
 KEEP_LOCAL_BACKUP=false
 
 # S3-compatible storage
@@ -78,6 +80,10 @@ TIMEZONE=Asia/Kuala_Lumpur
 # Examples: Asia/Kuala_Lumpur, Europe/London, America/New_York
 ```
 `BACKUP_PREFIX` isolates backups in a folder within your bucket. `FILENAME_PREFIX` controls the generated backup filename.
+
+Set `PG_DUMP_TIMEOUT_SECONDS` in Railway Variables or your local `.env` to limit how long `pg_dump` can run, including connection time. Use whole seconds above your longest normal dump time. The example allows one hour. Setting it to `0` or leaving it unset disables the limit.
+
+On timeout, the job stops `pg_dump`, removes the partial dump, and skips upload and retention. Railway and CLI runs exit with code 1. Daemon mode waits for the next scheduled run. The limit excludes compression and upload time.
 
 Variable names use `R2_*` for historical reasons, but any S3-compatible provider can be used by changing the endpoint and credentials.
 
@@ -162,7 +168,7 @@ It can run on **any platform** that supports:
 - Environment variables
 - Long-running background processes or cron
 
-> Docker images use **Python 3.12** by default.  
+> Docker images use **Python 3.13** by default.
 > Local execution supports **Python 3.9+**.
 
 ### Supported Environments
@@ -241,7 +247,7 @@ Backup filenames continue to use UTC timestamps for consistency.
 ### Local Requirements
 
 - Python 3.9+
-- PostgreSQL client tools (`pg_dump` and `pg_restore`)
+- `pg_dump` for backups and optionally `pg_restore` for archive restores
 - pip
 
 ### Run Manually (Local)
@@ -260,6 +266,8 @@ docker build -t postgres-to-r2-backup .
 docker run --env-file .env postgres-to-r2-backup
 ```
 
+The image runs as UID and GID `10001`. The default working directory `/app` is writable by that user. If you mount a volume or override the working directory, check that the user can create and delete the lock file and backup files there. Mounting over `/app` hides the application files. The local Python CLI uses your current OS account.
+
 > Ensure the container is allowed to run continuously when not using an external cron scheduler.
 
 > **Scheduling:** Daemon mode uses **UTC by default**, but supports custom timezones through the optional `TIMEZONE` environment variable. For example, set `TIMEZONE=Asia/Kuala_Lumpur` and `BACKUP_TIME=00:00` to schedule daily backups at midnight Malaysia time (UTC+8). External schedulers, such as Railway Cron, use their own timezone settings.
@@ -277,7 +285,7 @@ pip install pg-r2-backup
 ### Requirements
 
 - Python 3.9+
-- PostgreSQL client tools (`pg_dump` and `pg_restore`) installed and available in PATH
+- `pg_dump` available in PATH. `pg_restore` is optional for backups.
 
 ### Quick Start (CLI)
 
@@ -285,10 +293,19 @@ pip install pg-r2-backup
 mkdir backups
 cd backups
 
-pg-r2-backup init      # creates .env from .env.example
-pg-r2-backup doctor    # checks environment and dependencies
-pg-r2-backup run       # runs a backup immediately
+pg-r2-backup init
 ```
+
+Edit the new `.env` and fill in the database and storage settings. `init` uses a local `.env.example` if present, otherwise it uses the bundled template. It never overwrites an existing `.env`.
+
+```bash
+pg-r2-backup doctor
+pg-r2-backup run
+```
+
+`doctor` checks local configuration, dependencies and the selected database URL without connecting to PostgreSQL or storage.
+
+**Test recovery periodically.** Download a recent backup, decompress or decrypt it, then restore it to a separate test database. Use `pg_restore` for custom or tar archives and `psql` for plain SQL. Check that the expected tables and recent records are present.
 
 ### CLI Commands
 
@@ -296,25 +313,23 @@ pg-r2-backup run       # runs a backup immediately
 pg-r2-backup run            # Run backup immediately
 pg-r2-backup doctor         # Check environment & dependencies
 pg-r2-backup config show    # Show current configuration
-pg-r2-backup init           # Create .env from .env.example
+pg-r2-backup init           # Create .env from a template
 pg-r2-backup schedule       # Show scheduling examples
 pg-r2-backup --version
 ```
 
-### Environment Variable Resolution (CLI)
-The application loads environment variables from `.env`.
+### Environment variable precedence
+Railway, Docker and shell variables take priority, including empty values. The nearest `.env` in the working directory or a parent directory fills in missing variables only.
 
-When `override=true` is enabled, `.env` values take precedence over existing system environment variables.
-
-The `.env` file is discovered from the current working directory or its parent directories.
-
-This allows different folders to maintain separate backup configurations.
+**Upgrading:** Earlier versions let `.env` override exported variables. If you switch databases by changing folders, unset conflicting shell variables first. Confirm the intended database and bucket before running a backup.
 
 ### Local Backup Behavior (CLI)
 
 By default, pg-r2-backup deletes the local backup file after a successful upload.
 
-To keep a local copy (recommended for local machines, VPS, or NAS):
+With `KEEP_LOCAL_BACKUP=false`, failed uploads leave up to `MAX_FAILED_BACKUPS` complete local archives per filename prefix (default 3). Each gets a `.failed` suffix. Remove that suffix before extracting the archive. Cleanup runs on the next failed upload and only removes older matching `.failed` files. Existing unmarked files and remote backups are unaffected. Set `MAX_FAILED_BACKUPS=0` to keep all failed uploads under their original names. Incomplete archives are discarded.
+
+To keep all completed archives locally, including failed uploads, without automatic local pruning:
 
     KEEP_LOCAL_BACKUP=true
 

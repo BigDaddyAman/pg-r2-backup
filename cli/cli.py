@@ -4,11 +4,12 @@ import os
 import sys
 import textwrap
 import importlib.metadata
-import pytz
+from importlib.resources import files
+from pathlib import Path
 
 from dotenv import load_dotenv, find_dotenv
 
-load_dotenv(find_dotenv(usecwd=True), override=True)
+load_dotenv(find_dotenv(usecwd=True), override=False)
 
 def get_version():
     try:
@@ -17,76 +18,29 @@ def get_version():
         return "dev"
 
 
-def mask(value, show=4):
-    if not value:
-        return ""
-    if len(value) <= show:
-        return "*" * len(value)
-    return value[:show] + "*" * (len(value) - show)
-
 def doctor():
     print("pg-r2-backup doctor\n")
+    failed = not shutil.which("pg_dump")
+    print("[FAIL] pg_dump not found in PATH" if failed else "[OK] pg_dump found")
+    if not shutil.which("pg_restore"):
+        print("[INFO] pg_restore is optional for backups and useful for restoring archives.")
 
-    failed = False
+    try:
+        import main as backup
+        backup.database_settings(backup.get_database_url())
+    except ImportError as error:
+        print(f"[FAIL] Cannot import {error.name}. Reinstall pg-r2-backup and its dependencies.")
+        return 1
+    except ValueError as error:
+        print(f"[FAIL] {error}")
+        return 1
 
-    for tool in ("pg_dump", "pg_restore"):
-        if shutil.which(tool):
-            print(f"[OK] {tool} found")
-        else:
-            print(f"[FAIL] {tool} not found in PATH")
-            failed = True
-
-    use_public = os.environ.get("USE_PUBLIC_URL", "false").lower() == "true"
-    database_var = "DATABASE_PUBLIC_URL" if use_public else "DATABASE_URL"
-
-    required_envs = [
-        database_var,
-        "R2_ACCESS_KEY",
-        "R2_SECRET_KEY",
-        "R2_BUCKET_NAME",
-        "R2_ENDPOINT",
-    ]
-
-    missing = [name for name in required_envs if not os.environ.get(name)]
-
-    if missing:
-        print("\n[FAIL] Missing environment variables:")
-        for name in missing:
-            print(f"  - {name}")
-        failed = True
-    else:
-        print("\n[OK] Required environment variables set")
-
-    print(f"\nDatabase URL mode : {'public' if use_public else 'private'}")
-    print(f"Database variable : {database_var}")
-
-    timezone_name = (os.getenv("TIMEZONE") or "UTC").strip() or "UTC"
-
-    if timezone_name in pytz.all_timezones_set:
-        print(f"[OK] Timezone: {timezone_name}")
-    else:
-        print(
-            f"[FAIL] Invalid TIMEZONE: '{timezone_name}'. "
-            "Use a valid IANA timezone."
-        )
-        failed = True
-
-    if os.environ.get("BACKUP_PASSWORD"):
-        if shutil.which("7z"):
-            print("Compression       : 7z (encrypted)")
-            print("[OK] 7z found")
-        else:
-            print("Compression       : 7z (encrypted)")
-            print("[FAIL] 7z not found in PATH")
-            failed = True
-    else:
-        print("Compression       : gzip")
-
-    if os.environ.get("KEEP_LOCAL_BACKUP", "false").lower() == "true":
-        print("Local backups     : kept after upload")
-    else:
-        print("Local backups     : deleted after upload")
-
+    database_var = "DATABASE_PUBLIC_URL" if backup.USE_PUBLIC_URL else "DATABASE_URL"
+    print(f"[OK] Configuration valid for {database_var} (local checks only)")
+    print(f"Timezone: {backup.TIMEZONE}")
+    print("Compression: 7z (encrypted)" if backup.BACKUP_PASSWORD else "Compression: gzip")
+    print("Local backups: kept after upload" if backup.KEEP_LOCAL_BACKUP
+          else "Local backups: deleted after upload")
     print("\n" + ("Doctor check failed." if failed else "Doctor check complete."))
     return 1 if failed else 0
 
@@ -101,6 +55,8 @@ def config_show():
         "FILENAME_PREFIX": os.environ.get("FILENAME_PREFIX", "backup"),
         "BACKUP_PREFIX": os.environ.get("BACKUP_PREFIX", "postgres-backups/"),
         "MAX_BACKUPS": os.environ.get("MAX_BACKUPS", "7"),
+        "MAX_FAILED_BACKUPS": os.environ.get("MAX_FAILED_BACKUPS", "3"),
+        "PG_DUMP_TIMEOUT_SECONDS": os.environ.get("PG_DUMP_TIMEOUT_SECONDS", "0"),
         "KEEP_LOCAL_BACKUP": os.environ.get("KEEP_LOCAL_BACKUP", "false"),
         "BACKUP_TIME": (os.getenv("BACKUP_TIME") or "00:00").strip() or "00:00",
         "TIMEZONE": (os.getenv("TIMEZONE") or "UTC").strip() or "UTC",
@@ -115,18 +71,23 @@ def config_show():
         print(f"{key:<18} : {value}")
 
 def init_env():
-    if os.path.exists(".env"):
+    try:
+        example = Path(".env.example")
+        if not example.is_file():
+            example = files("cli").joinpath("env.example")
+        template = example.read_bytes()
+        fd = os.open(".env", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as output:
+            output.write(template)
+    except FileExistsError:
         print("[ERROR] .env already exists")
-        return
+        return 1
+    except OSError as error:
+        print(f"[ERROR] Cannot initialize .env: {error.strerror}")
+        return 1
 
-    example = ".env.example"
-    if not os.path.exists(example):
-        print("[ERROR] .env.example not found")
-        return
-
-    shutil.copy(example, ".env")
-    print("[SUCCESS] .env created from .env.example")
-    print("Edit the file before running backups.")
+    print("[SUCCESS] .env created. Edit it before running backups.")
+    return 0
 
 
 def schedule_info():
@@ -193,7 +154,7 @@ def main():
 
     if args.command == "run":
         from main import run_backup
-        run_backup()
+        sys.exit(0 if run_backup() else 1)
 
     elif args.command == "doctor":
         sys.exit(doctor())
@@ -202,7 +163,7 @@ def main():
         config_show()
 
     elif args.command == "init":
-        init_env()
+        sys.exit(init_env())
 
     elif args.command == "schedule":
         schedule_info()

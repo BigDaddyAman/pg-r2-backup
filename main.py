@@ -2,9 +2,11 @@
 import os
 import re
 import subprocess
+import tempfile
 import boto3
 from boto3.session import Config
 from datetime import datetime, timezone
+from pathlib import Path
 from boto3.s3.transfer import TransferConfig
 import time
 import schedule
@@ -15,6 +17,7 @@ import sys
 import hashlib
 
 from filelock import FileLock, Timeout
+from psycopg2.extensions import parse_dsn
 
 from config import (
     DATABASE_URL,
@@ -24,6 +27,8 @@ from config import (
     R2_BUCKET_NAME,
     R2_ENDPOINT,
     MAX_BACKUPS,
+    MAX_FAILED_BACKUPS,
+    PG_DUMP_TIMEOUT_SECONDS,
     KEEP_LOCAL_BACKUP,
     BACKUP_PREFIX,
     FILENAME_PREFIX,
@@ -37,6 +42,10 @@ from config import (
 )
 
 def log(msg):
+    for url in (DATABASE_URL, DATABASE_PUBLIC_URL):
+        if url:
+            msg = msg.replace(url, "[redacted]")
+    msg = re.sub(r"postgres(?:ql)?://\S+", "[redacted]", msg, flags=re.IGNORECASE)
     print(msg, flush=True)
 
 def get_database_url():
@@ -55,6 +64,52 @@ def get_database_url():
         raise ValueError("[ERROR] Invalid PostgreSQL connection URL.")
 
     return database_url
+
+def database_settings(database_url):
+    try:
+        settings = parse_dsn(database_url)
+    except Exception:
+        raise ValueError("Invalid PostgreSQL connection URL.") from None
+
+    for key, value in settings.items():
+        if (key == "service" or "\n" in value or "\r" in value
+                or value != value.rstrip() or len(f"{key}={value}".encode()) >= 1023):
+            raise ValueError("Unsupported PostgreSQL service file setting.")
+    return settings
+
+def dump_database(database_url, pg_format, backup_file):
+    settings = database_settings(database_url)
+    service = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False)
+    try:
+        with service:
+            service.write("[backup]\n")
+            for key, value in settings.items():
+                service.write(f"{key}={value}\n")
+
+        env = os.environ.copy()
+        for name in ("DATABASE_URL", "DATABASE_PUBLIC_URL", "PGPASSWORD",
+                     "R2_ACCESS_KEY", "R2_SECRET_KEY", "BACKUP_PASSWORD"):
+            env.pop(name, None)
+        env.update(PGSERVICE="backup", PGSERVICEFILE=service.name)
+        try:
+            result = subprocess.run(
+                ["pg_dump", "--no-password", "-F", pg_format, "--no-owner",
+                 "--no-acl", "-f", backup_file],
+                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=PG_DUMP_TIMEOUT_SECONDS or None,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(
+                f"pg_dump timed out after {PG_DUMP_TIMEOUT_SECONDS} seconds. "
+                "Check database connectivity and PG_DUMP_TIMEOUT_SECONDS."
+            ) from None
+        except (OSError, subprocess.SubprocessError, ValueError):
+            raise RuntimeError("Could not execute pg_dump.") from None
+        if result.returncode:
+            raise RuntimeError(f"pg_dump failed with exit code {result.returncode}.")
+    finally:
+        os.unlink(service.name)
 
 def gzip_compress(src):
     dst = src + ".gz"
@@ -84,6 +139,27 @@ def acquire_backup_lock():
         log("[WARNING] Another backup is already running.")
         return None
 
+def retain_failed_upload(archive):
+    if MAX_FAILED_BACKUPS == 0:
+        log(f"[WARNING] Keeping local backup after upload failure: {archive}")
+        return
+
+    current = archive.with_name(archive.name + ".failed")
+    if current.exists() or current.is_symlink():
+        raise FileExistsError(f"Failed backup already exists: {current}")
+    archive.rename(current)
+    log(f"[WARNING] Keeping failed upload locally: {current}")
+
+    previous = sorted(
+        path for path in current.parent.glob("*.failed")
+        if path != current and not path.is_symlink() and path.is_file()
+        and is_valid_backup(BACKUP_PREFIX + path.name.removesuffix(".failed"))
+    )
+    for path in previous[:max(0, len(previous) + 1 - MAX_FAILED_BACKUPS)]:
+        path.unlink()
+        log(f"[INFO] Removed older failed upload: {path}")
+
+
 def run_backup():
     lock_file = acquire_backup_lock()
 
@@ -91,6 +167,7 @@ def run_backup():
         return False
 
     compressed_file = None
+    archive_complete = False
     upload_success = False
 
     try:
@@ -115,21 +192,17 @@ def run_backup():
 
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
         backup_file = f"{FILENAME_PREFIX}_{timestamp}.{ext}"
-        compressed_file = f"{backup_file}.7z" if BACKUP_PASSWORD else f"{backup_file}.gz"
-        compressed_file_r2 = f"{BACKUP_PREFIX}{compressed_file}"
+        archive_name = f"{backup_file}.7z" if BACKUP_PASSWORD else f"{backup_file}.gz"
+        if os.path.lexists(backup_file) or os.path.lexists(archive_name):
+            raise FileExistsError("Backup path already exists. Refusing to overwrite it.")
+        compressed_file_r2 = f"{BACKUP_PREFIX}{archive_name}"
 
         try:
             log(f"[INFO] Creating backup {backup_file}")
 
-            subprocess.run([
-                "pg_dump",
-                "--dbname", database_url,
-                "-F", pg_format,
-                "--no-owner",
-                "--no-acl",
-                "-f", backup_file
-            ], check=True)
+            dump_database(database_url, pg_format, backup_file)
 
+            compressed_file = archive_name
             if BACKUP_PASSWORD:
                 log("[INFO] Encrypting backup with 7z...")
                 with py7zr.SevenZipFile(compressed_file, "w", password=BACKUP_PASSWORD) as archive:
@@ -140,12 +213,12 @@ def run_backup():
                 gzip_compress(backup_file)
                 log("[SUCCESS] Backup compressed successfully")
 
+            if not os.path.isfile(compressed_file) or os.path.getsize(compressed_file) == 0:
+                raise ValueError("Compressed backup file is missing or empty.")
+            archive_complete = True
         finally:
             if os.path.exists(backup_file):
                 os.remove(backup_file)
-
-        if not os.path.isfile(compressed_file) or os.path.getsize(compressed_file) == 0:
-            raise ValueError("Compressed backup file is missing or empty.")
 
         size = os.path.getsize(compressed_file)
         log(f"[INFO] Final backup size: {size / 1024 / 1024:.2f} MB")
@@ -238,8 +311,14 @@ def run_backup():
 
         verified_keys = {obj["Key"] for obj in backups}
 
+        if len(verified_keys) != len(backups):
+            raise RuntimeError("Duplicate backup keys in retention list. Aborting cleanup.")
+
         if compressed_file_r2 not in verified_keys:
             raise RuntimeError("New backup missing from verified retention list. Aborting cleanup.")
+
+        if any(obj["Key"] == compressed_file_r2 for obj in backups[MAX_BACKUPS:]):
+            raise RuntimeError("New backup would be deleted. Aborting cleanup.")
 
         retention_errors = 0
         deleted_count = 0
@@ -276,17 +355,21 @@ def run_backup():
         return False
 
     finally:
-        if compressed_file and os.path.exists(compressed_file):
-            if KEEP_LOCAL_BACKUP or not upload_success:
-                log("[INFO] Keeping local backup (KEEP_LOCAL_BACKUP=true or upload failed)")
-            else:
-                try:
+        try:
+            if compressed_file and os.path.exists(compressed_file):
+                if not archive_complete:
+                    os.remove(compressed_file)
+                    log("[INFO] Removed incomplete archive")
+                elif KEEP_LOCAL_BACKUP:
+                    log("[INFO] Keeping local backup (KEEP_LOCAL_BACKUP=true)")
+                elif not upload_success:
+                    retain_failed_upload(Path(compressed_file))
+                else:
                     os.remove(compressed_file)
                     log("[INFO] Local backup deleted")
-                except OSError as e:
-                    log(f"[WARNING] Local cleanup failed: {e}")
-
-        if lock_file:
+        except OSError as e:
+            log(f"[WARNING] Local cleanup failed: {e}")
+        finally:
             lock_file.release()
             log("[INFO] Backup lock released.")
 
@@ -371,4 +454,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
