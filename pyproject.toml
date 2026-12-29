@@ -21,7 +21,7 @@ dependencies = [
     "psycopg2-binary==2.9.13",
     "python-dotenv==1.2.4",
     "schedule==1.2.2",
-    "py7zr==1.1.4",
+    "py7zr==1.1.5",
     "filelock==4.7.0",
     "pytz==2026.6"
 ]
