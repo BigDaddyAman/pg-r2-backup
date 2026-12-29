@@ -17,7 +17,7 @@ authors = [
 license = "MIT"
 
 dependencies = [
-    "boto3==1.45.6",
+    "boto3==1.45.8",
     "psycopg2-binary==2.9.13",
     "python-dotenv==1.2.4",
     "schedule==1.2.2",
