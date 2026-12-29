@@ -19,7 +19,7 @@ license = "MIT"
 dependencies = [
     "boto3==1.45.6",
     "psycopg2-binary==2.9.13",
-    "python-dotenv==1.2.4",
+    "python-dotenv==1.2.5",
     "schedule==1.2.2",
     "py7zr==1.1.4",
     "filelock==4.7.0",
