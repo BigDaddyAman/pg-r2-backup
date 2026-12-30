@@ -36,6 +36,9 @@ ENV/
 .env.local
 
 # Backup files
+backups/
+*.failed
+.backup.lock
 *.gz
 *.7z
 *.dump

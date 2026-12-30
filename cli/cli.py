@@ -22,12 +22,11 @@ def doctor():
     print("pg-r2-backup doctor\n")
     failed = not shutil.which("pg_dump")
     print("[FAIL] pg_dump not found in PATH" if failed else "[OK] pg_dump found")
-    if not shutil.which("pg_restore"):
-        print("[INFO] pg_restore is optional for backups and useful for restoring archives.")
 
     try:
-        import main as backup
-        backup.database_settings(backup.get_database_url())
+        import config
+        from backup import database
+        database.database_settings(database.get_database_url())
     except ImportError as error:
         print(f"[FAIL] Cannot import {error.name}. Reinstall pg-r2-backup and its dependencies.")
         return 1
@@ -35,11 +34,15 @@ def doctor():
         print(f"[FAIL] {error}")
         return 1
 
-    database_var = "DATABASE_PUBLIC_URL" if backup.USE_PUBLIC_URL else "DATABASE_URL"
+    if config.VALIDATE_LOCAL_BACKUP and config.DUMP_FORMAT in ("dump", "custom", "tar"):
+        if not shutil.which("pg_restore"):
+            print("[FAIL] pg_restore is required in PATH for local archive validation.")
+            failed = True
+    database_var = "DATABASE_PUBLIC_URL" if config.USE_PUBLIC_URL else "DATABASE_URL"
     print(f"[OK] Configuration valid for {database_var} (local checks only)")
-    print(f"Timezone: {backup.TIMEZONE}")
-    print("Compression: 7z (encrypted)" if backup.BACKUP_PASSWORD else "Compression: gzip")
-    print("Local backups: kept after upload" if backup.KEEP_LOCAL_BACKUP
+    print(f"Timezone: {config.TIMEZONE}")
+    print("Compression: 7z (encrypted)" if config.BACKUP_PASSWORD else "Compression: gzip")
+    print("Local backups: kept after upload" if config.KEEP_LOCAL_BACKUP
           else "Local backups: deleted after upload")
     print("\n" + ("Doctor check failed." if failed else "Doctor check complete."))
     return 1 if failed else 0
@@ -52,6 +55,7 @@ def config_show():
         "RUN_MODE": os.environ.get("RUN_MODE", "daemon"),
         "USE_PUBLIC_URL": os.environ.get("USE_PUBLIC_URL", "false"),
         "DUMP_FORMAT": os.environ.get("DUMP_FORMAT", "dump"),
+        "VALIDATE_LOCAL_BACKUP": os.environ.get("VALIDATE_LOCAL_BACKUP", "true"),
         "FILENAME_PREFIX": os.environ.get("FILENAME_PREFIX", "backup"),
         "BACKUP_PREFIX": os.environ.get("BACKUP_PREFIX", "postgres-backups/"),
         "MAX_BACKUPS": os.environ.get("MAX_BACKUPS", "7"),

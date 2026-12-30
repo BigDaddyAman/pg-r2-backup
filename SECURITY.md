@@ -34,7 +34,9 @@ Use an HTTPS `R2_ENDPOINT` and a private bucket. For Cloudflare R2, scope an **O
 
 Set a strong, unique `BACKUP_PASSWORD` to encrypt the archive with 7z before upload. Store the password separately from your backups. With an empty or unset password, the worker creates a gzip file that anyone with access can decompress.
 
-The worker writes an unencrypted dump to its working directory before compression or encryption. Restrict access to that directory and check for leftover files after an interrupted run. The Docker image runs as UID and GID `10001`. If you mount a working directory, grant that account permission to create and delete files there.
+The worker writes an **unencrypted dump** to `backups/` under its working directory, even when you set `BACKUP_PASSWORD`. Restrict access to this directory and check it for leftover dumps after an interrupted run. If you upgraded from an earlier version, also check the working directory for old dumps and archives. The worker leaves those files in place.
+
+In Docker, mount persistent storage at `/app/backups` if you want to keep local archives across deployments. Grant the container user (UID and GID `10001`) permission to read, create, rename and delete files there.
 
 | Setting | What stays on disk |
 | --- | --- |
@@ -44,6 +46,14 @@ The worker writes an unencrypted dump to its working directory before compressio
 
 ## Test recovery
 
+With `VALIDATE_LOCAL_BACKUP=true` (the default), the worker rejects empty dumps and checks gzip or encrypted 7z integrity before upload. For custom and tar dumps, `pg_restore --list` reads the archive catalog without connecting to a database. For plain SQL, the worker checks only that the dump contains data. These checks cannot confirm that every record will restore.
+
 The worker checks the uploaded size and compares the SHA-256 value in object metadata with the local checksum. To check the stored file independently, calculate the SHA-256 of the downloaded archive before extracting it and compare it with the original backup log.
 
 Periodically download a recent backup, decrypt or decompress it, and restore it into an isolated test database. Use `pg_restore` for custom and tar archives or `psql` for plain SQL. Check that expected tables and recent records are present.
+
+## Keep automated tests isolated
+
+The [PostgreSQL integration workflow](.github/workflows/postgres-integration.yml) uses a temporary PostgreSQL service on a GitHub-hosted runner. It restores synthetic records into fresh databases and compares the results. The job has read-only access to repository contents, uses dummy credentials and uploads no database artifacts.
+
+Keep production credentials, customer data and real database dumps out of automated tests, logs and artifacts. The integration workflow needs no Railway or R2 secrets.

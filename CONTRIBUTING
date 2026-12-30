@@ -22,11 +22,36 @@ All contributions are welcome — including bug reports, documentation improveme
 
 ### Requirements
 - Python 3.11+
-- PostgreSQL client tools (`pg_dump`)
+- PostgreSQL client tools (`pg_dump` and `pg_restore`)
 - pip
 - (Optional) Docker
+
+### Unit tests
+
+Run these commands from the repository root in a virtual environment.
+The tests use temporary files and mock PostgreSQL and R2 operations.
+You can run them without `pg_dump`, a local `.env`, or Railway secrets.
+
+```bash
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests -v
+```
+
+The Unit tests workflow checks Python 3.11 and 3.14 on pull requests and
+pushes to `main`. You can also run it manually from the Actions tab.
+
+### PostgreSQL integration tests
+
+The separate PostgreSQL backup and restore workflow runs only on GitHub-hosted
+runners, on the same triggers as the unit tests. It creates synthetic rows in a
+temporary PostgreSQL service, validates gzip and encrypted 7z archives for custom,
+tar and plain SQL dumps, then restores each into a fresh database and compares rows.
+The workflow uses dummy credentials, ignores local configuration and uploads no
+artifacts. GitHub removes the service when the job ends. The Railway app, CLI
+and local unit test command do not run this workflow.
 
 ### Local Setup
 ```bash
 pip install -r requirements.txt
 python main.py
+```
