@@ -1,0 +1,41 @@
+name: PostgreSQL backup and restore
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  roundtrip:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container: python:3.14-slim-trixie
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: dummy_user
+          POSTGRES_PASSWORD: dummy_password
+          POSTGRES_DB: dummy_source
+        options: >-
+          --health-cmd "pg_isready -U dummy_user -d dummy_source"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install PostgreSQL client and Python dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends postgresql-client-17
+          python -m pip install --no-cache-dir -r requirements.txt
+      - name: Back up and restore synthetic records
+        env:
+          RUN_DUMMY_POSTGRES_TEST: "true"
+        run: python -m unittest discover -s tests -p integration_postgres.py -v

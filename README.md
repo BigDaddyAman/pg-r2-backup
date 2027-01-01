@@ -53,6 +53,7 @@ USE_PUBLIC_URL=false    # true = public, false = private
 # Backup
 RUN_MODE=railway        # railway | cli | daemon
 DUMP_FORMAT=dump        # sql | plain | dump | custom | tar
+VALIDATE_LOCAL_BACKUP=true
 FILENAME_PREFIX=backup
 BACKUP_PREFIX=postgres-backups/
 MAX_BACKUPS=7
@@ -84,6 +85,14 @@ TIMEZONE=Asia/Kuala_Lumpur
 Set `PG_DUMP_TIMEOUT_SECONDS` in Railway Variables or your local `.env` to limit how long `pg_dump` can run, including connection time. Use whole seconds above your longest normal dump time. The example allows one hour. Setting it to `0` or leaving it unset disables the limit.
 
 On timeout, the job stops `pg_dump`, removes the partial dump, and skips upload and retention. Railway and CLI runs exit with code 1. Daemon mode waits for the next scheduled run. The limit excludes compression and upload time.
+
+### Local backup validation
+
+By default, the bot rejects empty dumps and runs `pg_restore --list` on custom and tar dumps. This reads the archive catalog locally without connecting to a database or executing SQL. Plain SQL gets only a nonempty file check before compression.
+
+Before uploading, the bot reads the gzip stream or tests the encrypted 7z archive with the configured password and checks the uncompressed size against the dump. If validation fails, the bot removes the local output for that attempt and skips upload and retention. These checks cannot guarantee that a restore will succeed.
+
+The Docker image includes `pg_restore`. For local installs, use the same PostgreSQL client version as `pg_dump`. Validation adds CPU time and disk reads. Set `VALIDATE_LOCAL_BACKUP=false` to skip these extra checks.
 
 Variable names use `R2_*` for historical reasons, but any S3-compatible provider can be used by changing the endpoint and credentials.
 
@@ -164,7 +173,7 @@ Do not use `RUN_MODE=daemon` with Railway Cron. Daemon mode is intended for a co
 
 It can run on **any platform** that supports:
 - Python 3.11+
-- `pg_dump` (PostgreSQL client tools)
+- PostgreSQL client tools (`pg_dump` and `pg_restore`)
 - Environment variables
 - Long-running background processes or cron
 
@@ -178,7 +187,7 @@ It can run on **any platform** that supports:
 - Docker containers
 - Other PaaS providers (Heroku, Fly.io, Render, etc.)
 
-> *Windows is supported when `pg_dump` is installed and available in PATH.*
+> *On Windows, add the PostgreSQL client tools to PATH.*
 
 ### Supported Run Modes
 pg-r2-backup supports three operating modes:
@@ -247,7 +256,7 @@ Backup filenames continue to use UTC timestamps for consistency.
 ### Local Requirements
 
 - Python 3.11+
-- `pg_dump` for backups and optionally `pg_restore` for archive restores
+- `pg_dump` for backups and `pg_restore` for custom and tar validation
 - pip
 
 ### Run Manually (Local)
@@ -285,7 +294,7 @@ pip install pg-r2-backup
 ### Requirements
 
 - Python 3.11+
-- `pg_dump` available in PATH. `pg_restore` is optional for backups.
+- `pg_dump` in PATH, plus `pg_restore` for custom and tar validation.
 
 ### Quick Start (CLI)
 
@@ -325,7 +334,9 @@ Railway, Docker and shell variables take priority, including empty values. The n
 
 ### Local Backup Behavior (CLI)
 
-By default, pg-r2-backup deletes the local backup file after a successful upload.
+The bot creates `backups/` in the working directory for temporary dumps, retained archives, and failed uploads. In Docker, mount persistent storage at `/app/backups` with write access for UID 10001. The `backup/` directory contains Python code. Remote object names stay the same.
+
+Existing files in the working directory remain untouched. Update any scripts that collect local archives to look in `backups/`. By default, pg-r2-backup deletes the local backup file after a successful upload.
 
 With `KEEP_LOCAL_BACKUP=false`, failed uploads leave up to `MAX_FAILED_BACKUPS` complete local archives per filename prefix (default 3). Each gets a `.failed` suffix. Remove that suffix before extracting the archive. Cleanup runs on the next failed upload and only removes older matching `.failed` files. Existing unmarked files and remote backups are unaffected. Set `MAX_FAILED_BACKUPS=0` to keep all failed uploads under their original names. Incomplete archives are discarded.
 

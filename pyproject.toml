@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pg-r2-backup"
-version = "1.0.14"
+version = "1.0.15"
 description = "PostgreSQL backup automation tool for S3-compatible storage"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -17,11 +17,11 @@ authors = [
 license = "MIT"
 
 dependencies = [
-    "boto3==1.45.6",
+    "boto3==1.45.10",
     "psycopg2-binary==2.9.13",
-    "python-dotenv==1.2.4",
+    "python-dotenv==1.2.5",
+    "py7zr==1.1.5",
     "schedule==1.2.2",
-    "py7zr==1.1.4",
     "filelock==4.7.0",
     "pytz==2026.6"
 ]
@@ -32,7 +32,7 @@ Repository = "https://github.com/BigDaddyAman/pg-r2-backup"
 Issues = "https://github.com/BigDaddyAman/pg-r2-backup/issues"
 
 [tool.setuptools]
-packages = ["cli"]
+packages = ["cli", "backup"]
 py-modules = ["main", "config"]
 
 [tool.setuptools.package-data]
